@@ -1,0 +1,41 @@
+{
+  "name": "marketingos",
+  "version": "1.0.0",
+  "description": "Marketing agents for local business owners. They draft, the owner approves.",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "typecheck": "tsc -p src/worker && tsc -p src/web && tsc -p test",
+    "test": "vite build && vitest run",
+    "deploy": "vite build && wrangler d1 migrations apply DB --remote && wrangler deploy"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thongton11314/MarketingOS.git"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/outfit": "^6.0.0",
+    "hono": "^5.0.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

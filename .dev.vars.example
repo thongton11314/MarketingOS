@@ -1,0 +1,13 @@
+# Copy to .dev.vars for local use. These values are for your own computer only.
+DEV_MODE=1
+FAKE_SERVICES=http://localhost:8790
+APP_URL=http://localhost:8787
+APP_SECRET=local-only-secret-local-only-secret
+ADMIN_EMAILS=admin@example.com
+EMAIL_FROM=hello@example.com
+ANTHROPIC_API_KEY=fake
+RESEND_API_KEY=fake
+GOOGLE_CLIENT_ID=fake
+GOOGLE_CLIENT_SECRET=fake
+META_APP_ID=fake
+META_APP_SECRET=fake
