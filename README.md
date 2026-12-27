@@ -38,6 +38,7 @@ It runs as one Cloudflare Worker with a D1 database.
 | `EMAIL_FROM` | Sign-in codes and all email | An address on a domain you have set up for sending |
 | `RESEND_API_KEY` | Email through Resend | Leave it out to use Cloudflare Email Service, which needs the Workers Paid plan to email people outside your account |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in, reviews, posts, numbers | Google Cloud Console. Redirect address: `APP_URL/oauth/google/callback` |
+| `GOOGLE_PLACES_KEY` | Star ratings next to competitors (optional) | Google Cloud Console, Places API (New). Google bills this after a free monthly amount. |
 | `META_APP_ID`, `META_APP_SECRET` | Facebook and Instagram | Meta for Developers. Redirect address: `APP_URL/oauth/meta/callback` |
 
 Never set `DEV_MODE` or `FAKE_SERVICES` online. `DEV_MODE` shows sign-in codes to anyone.
@@ -59,11 +60,14 @@ Until then, owners can paste reviews in, and copy approved posts across by hand.
 | Approve, publish, undo | `src/worker/drafts.ts` |
 | Fact check | `src/worker/check.ts` compares prices, phone numbers, links and offers with the saved facts, without AI |
 | Website check | `src/worker/sitecheck.ts` |
+| Searches, AI answers, competitors | `src/worker/market.ts` |
 | Website tag and numbers | `src/worker/tag.ts`, `insights.ts` |
 | Google, Meta, Cloudflare, WordPress | `src/worker/connectors` |
 | Schedule, every 15 minutes | `src/worker/cron.ts` |
 
 **Cost.** Drafts use Claude Opus 5.6 (`ANTHROPIC_MODEL` in `wrangler.jsonc`), which requires 30-day data retention on the Anthropic side. If a safety check declines a harmless request, another Claude model answers it. The admin screen has a monthly limit for everyone ($50 to start) and for each business ($5), and an emergency stop.
+
+**Searches, AI answers and competitors.** The app picks up to three local searches from the saved services and town, and the owner can change them. Once a month it asks Claude those questions with web search, without saying who is asking, and reads whether the business is named. Nearby competitors come only from the pages that answer used. Places in Google and views in Google's AI answers come from the owner's own Search Console. The SEO and Content agents use all of it to choose what to write next. Each monthly round uses the writing budget and counts toward the spending limits, including $0.01 for each web search.
 
 **What goes out alone.** Nothing, unless an owner turns on "Do easy jobs alone" for Reviews. Then short replies to 5-star Google reviews go out when they pass the fact check.
 
@@ -71,4 +75,4 @@ Until then, owners can paste reviews in, and copy approved posts across by hand.
 
 ## Not in this version
 
-Text messages, Google Ads, photo uploads (posts take a photo link), a content calendar, competitor tracking, and publishing to Wix, Squarespace or Shopify. Page titles are pasted in by hand on every website.
+Text messages, Google Ads, photo uploads (posts take a photo link), a content calendar, search volumes, backlinks, a business's place on the Google map, and publishing to Wix, Squarespace or Shopify. Page titles are pasted in by hand on every website.

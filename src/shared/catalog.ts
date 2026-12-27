@@ -46,7 +46,7 @@ export const AGENTS: Record<AgentId, { name: string; job: string; asks: string; 
   },
   seo: {
     name: "Website SEO",
-    job: "Checks your website every week, improves weak pages and writes missing ones.",
+    job: "Checks your website every week, watches your searches and competitors, and writes the pages you're missing.",
     asks: "Every new page and wording change",
     easy: null,
   },
@@ -120,6 +120,8 @@ export type SiteCheck = {
   url: string;
   host: string;
   pages: { path: string; title: string; description: string; h1: string; status: number }[];
+  /** 0 to 100. The share of our checks that passed, with the ones that matter most counting more. */
+  score: number;
   findings: Finding[];
   good: string[];
   facts: Partial<Record<FactKey, string>>;

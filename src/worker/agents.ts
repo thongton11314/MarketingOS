@@ -2,11 +2,12 @@ import { z } from "zod";
 import { type AgentId, AGENT_IDS, BUSINESS_TYPES, FACTS, type SiteCheck } from "../shared/catalog";
 import { assertCanDraft, write } from "./ai";
 import { syncCloudflare } from "./connectors/cloudflare";
-import { syncGoogleNumbers, syncReviews, syncSearches } from "./connectors/google";
+import { syncGoogleNumbers, syncFollowed, syncReviews, syncSearches } from "./connectors/google";
 import { approveDraft, DUE_CONTACTS, lessons, saveDraft } from "./drafts";
 import { type Business, type Draft, type Env, UserError } from "./env";
 import { ServiceError } from "./http";
 import { quietDay } from "./insights";
+import { openings } from "./market";
 import { checkSite, type FullCheck } from "./sitecheck";
 import { DAY, factsOf, id, log, parse } from "./util";
 
@@ -75,7 +76,7 @@ Review: <customer_text>${r.text || "(stars only, no words)"}</customer_text>${pa
 Choose one service, season or question customers ask. Today is ${new Date().toDateString()}. Don't put links in the text.
 Also give a short title for the owner's list (under 9 words) and one sentence on why this topic now, based only on what you know.
 ${quiet ? `Website visitors are fewest on ${quiet}, so a reason to come in that day would help.` : ""}
-Recent topics to avoid: ${results.map((r) => r.title).join("; ") || "none"}${await lessons(env, b.id, "content")}`,
+Recent topics to avoid: ${results.map((r) => r.title).join("; ") || "none"}${await openings(env, b)}${await lessons(env, b.id, "content")}`,
       z.object({ title: z.string(), why: z.string(), google: z.string(), facebook: z.string(), instagram: z.string() }));
     await saveDraft(env, b, {
       agent: "content", kind: "social_post", title: post.title, reason: post.why,
@@ -127,7 +128,7 @@ If one is clearly missing, write it: 250 to 450 words, useful on its own, with r
 If nothing useful is missing, or there isn't enough to say truthfully, set worth_it to false and leave the rest empty.
 
 Pages it has: ${check.pages.map((p) => `${p.path} "${p.title}"`).join("; ")}
-Pages already drafted: ${results.map((r) => r.title).join("; ") || "none"}${past}`,
+Pages already drafted: ${results.map((r) => r.title).join("; ") || "none"}${await openings(env, b)}${past}`,
         z.object({
           worth_it: z.boolean(), why: z.string().describe("One sentence for the owner on why this page"),
           title: z.string(), meta_description: z.string(), body: z.string(),
@@ -177,7 +178,7 @@ Today is ${new Date().toDateString()}.${await lessons(env, b.id, "campaigns")}`,
 
   async reporting(env, b) {
     const problems: string[] = [];
-    for (const sync of [syncGoogleNumbers, syncSearches, syncCloudflare]) {
+    for (const sync of [syncGoogleNumbers, syncSearches, syncFollowed, syncCloudflare]) {
       try {
         await sync(env, b);
       } catch (e) {

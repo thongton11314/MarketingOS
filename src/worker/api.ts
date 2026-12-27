@@ -12,6 +12,7 @@ import { emailReady, sendEmail, validEmail } from "./email";
 import { type Draft, UserError } from "./env";
 import { publicUrl } from "./http";
 import { outsideNumbers, websiteNumbers } from "./insights";
+import { addCompetitor, type CompetitorResult, MAX_COMPETITORS, MAX_SEARCHES, ratings, runMarket, saveSearches, searchPlaces, seedSearches } from "./market";
 import { checkSite } from "./sitecheck";
 import { DAY, factsOf, id, log, monthStart, parse, randomToken, rateLimit, setting, validTimezone } from "./util";
 
@@ -151,6 +152,7 @@ api.patch("/businesses/:id", async (c) => {
   if (input.name !== undefined || input.type !== undefined)
     await c.env.DB.prepare("UPDATE businesses SET name = ?, type = ? WHERE id = ?")
       .bind(input.name === undefined ? b.name : text(input.name, "The name", 80), input.type === undefined ? b.type : typeOf(input.type), b.id).run();
+  await seedSearches(c.env, { ...b, name: input.name ?? b.name });
   if (input.website !== undefined) {
     const check = await checkSite(c.env, text(input.website, "The web address", 300), b.type);
     await c.env.DB.prepare("UPDATE businesses SET website = ?, host = ? WHERE id = ?").bind(check.url, check.host, b.id).run();
@@ -244,16 +246,69 @@ api.post("/drafts/:draft/:action", async (c) => {
 api.get("/businesses/:id/insights", async (c) => {
   const b = await businessFor(c, "staff");
   const days = pick(c.req.query("days") ?? "28", ["7", "28", "90"] as const, "a period");
-  const [site, google, cloudflare, searches, check, reviews, open] = await Promise.all([
+  const [site, google, cloudflare, googleAi, searches, check, scores, reviews, open] = await Promise.all([
     websiteNumbers(c.env, b, Number(days)),
     outsideNumbers(c.env, b, "google", 28),
     outsideNumbers(c.env, b, "cloudflare", 14),
+    outsideNumbers(c.env, b, "google_ai", 28),
     c.env.DB.prepare("SELECT term, clicks, impressions, position, previous_position FROM search_terms WHERE business_id = ? ORDER BY clicks DESC, impressions DESC LIMIT 25").bind(b.id).all(),
     latestCheck(c.env, b.id),
+    c.env.DB.prepare("SELECT json_extract(result, '$.score') AS score, created_at FROM site_checks WHERE business_id = ? ORDER BY created_at DESC LIMIT 2").bind(b.id).all<{ score: number; created_at: number }>(),
     c.env.DB.prepare("SELECT COUNT(*) AS n, AVG(rating) AS average, SUM(reply IS NULL) AS unanswered FROM reviews WHERE business_id = ?").bind(b.id).first<any>(),
     c.env.DB.prepare("SELECT COUNT(*) AS n FROM drafts WHERE business_id = ? AND status = 'waiting'").bind(b.id).first<{ n: number }>(),
   ]);
-  return c.json({ tagSeenAt: b.tag_seen_at, site, google, cloudflare, searches: searches.results, check, reviews, waiting: open!.n });
+  return c.json({ tagSeenAt: b.tag_seen_at, site, google, cloudflare, googleAi, searches: searches.results, check, scoreBefore: scores.results[1]?.score ?? null, reviews, waiting: open!.n });
+});
+
+// ---- Searches, AI answers and competitors
+
+api.get("/businesses/:id/market", async (c) => {
+  const b = await businessFor(c, "staff");
+  const [searches, answers, competitors, next] = await Promise.all([
+    searchPlaces(c.env, b.id),
+    c.env.DB.prepare("SELECT term, answer, sources, named, created_at FROM ai_answers WHERE business_id = ? ORDER BY created_at DESC LIMIT 30").bind(b.id).all<any>(),
+    c.env.DB.prepare("SELECT id, name, website, result, problem, checked_at FROM competitors WHERE business_id = ? AND hidden = 0 ORDER BY checked_at").bind(b.id).all<any>(),
+    c.env.DB.prepare("SELECT market_at FROM businesses WHERE id = ?").bind(b.id).first<{ market_at: number }>(),
+  ]);
+  const byTerm = Map.groupBy(answers.results, (a) => a.term as string);
+  return c.json({
+    searches, maxSearches: MAX_SEARCHES, maxCompetitors: MAX_COMPETITORS, nextAt: next!.market_at || null, ratings: Boolean(c.env.GOOGLE_PLACES_KEY),
+    answers: [...byTerm.values()].map(([now, before]) => ({ ...now, sources: parse(now.sources), named: Boolean(now.named), before: before ? Boolean(before.named) : null })),
+    competitors: competitors.results.map((x) => ({ ...x, result: x.result && parse<CompetitorResult>(x.result) })),
+  });
+});
+
+api.get("/businesses/:id/ratings", async (c) => {
+  const b = await businessFor(c, "staff");
+  await rateLimit(c.env, `ratings:${b.id}`, 30, DAY);
+  return c.json(await ratings(c.env, b));
+});
+
+api.post("/businesses/:id/market/run", async (c) => {
+  const b = await businessFor(c, "manager");
+  await rateLimit(c.env, `market:${b.id}`, 3, 7 * DAY);
+  return c.json({ result: await runMarket(c.env, b) });
+});
+
+api.post("/businesses/:id/searches", async (c) => {
+  const b = await businessFor(c, "manager");
+  await saveSearches(c.env, b, (await body(c)).terms);
+  // Google keeps the history, so a new search fills in right away.
+  await runAgent(c.env, b, "reporting").catch(() => {});
+  return c.json({ ok: true });
+});
+
+api.post("/businesses/:id/competitors", async (c) => {
+  const b = await businessFor(c, "manager");
+  await rateLimit(c.env, `competitor:${b.id}`, 20, DAY);
+  await addCompetitor(c.env, b, text((await body(c)).website, "The web address", 300));
+  return c.json({ ok: true });
+});
+
+api.delete("/businesses/:id/competitors/:competitor", async (c) => {
+  const b = await businessFor(c, "manager");
+  await c.env.DB.prepare("UPDATE competitors SET hidden = 1 WHERE id = ? AND business_id = ?").bind(c.req.param("competitor"), b.id).run();
+  return c.json({ ok: true });
 });
 
 // ---- Reviews typed in by hand, for before Google is connected
@@ -400,7 +455,7 @@ api.get("/accounts/:account/export", async (c) => {
   const a = await accountFor(c, "owner");
   const q = (sql: string) => c.env.DB.prepare(sql).bind(a.id).all().then((r) => r.results);
   const mine = "business_id IN (SELECT id FROM businesses WHERE account_id = ?)";
-  const names = ["facts", "drafts", "reviews", "leads", "consent_log", "site_checks", "events", "metrics", "search_terms"];
+  const names = ["facts", "drafts", "reviews", "leads", "consent_log", "site_checks", "events", "metrics", "search_terms", "tracked_searches", "search_days", "ai_answers", "competitors"];
   const data: Record<string, unknown> = {
     businesses: await q("SELECT id, name, type, website, timezone, created_at FROM businesses WHERE account_id = ?"),
     contacts: await q(`SELECT business_id, name, email, consent, consent_source, consent_at, last_visit_at FROM contacts WHERE ${mine}`),

@@ -66,6 +66,9 @@ main { padding-bottom: 64px; }
 .list { display: grid; }
 .list > * { padding: 14px 0; border-top: 1px solid var(--line); }
 .list > :first-child { border-top: 0; }
+.trend { width: 120px; height: 32px; fill: var(--deep); }
+.trend path { fill: none; stroke: var(--deep); stroke-width: 2; stroke-linejoin: round; }
+.compare th, .compare td { min-width: 104px; vertical-align: top; overflow-wrap: normal; }
 .page > * { margin: 0 0 10px; }
 .page h2 { font-size: 18px; }
 .page ul { padding-left: 20px; }

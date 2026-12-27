@@ -4,6 +4,7 @@ import { checkFacts } from "../src/worker/check";
 import type { Business, Env } from "../src/worker/env";
 import { publicUrl } from "../src/worker/http";
 import { verdict } from "../src/worker/insights";
+import { isNamed, suggestSearches } from "../src/worker/market";
 import { sourceOf } from "../src/worker/tag";
 
 const live = {} as Env;
@@ -36,6 +37,27 @@ describe("fact check", () => {
   });
   it("allows an offer once one is saved", () => {
     expect(check("Get 20% off today", { ...facts, offers: "20% off Tuesdays" })).toEqual([]);
+  });
+});
+
+describe("local searches", () => {
+  const facts = { services: "Gel manicure, $45\nSpa pedicure, $55", address: "12 Willow Street, Springfield, IL 62701" };
+  it("come from what the business does and where it is", () => {
+    expect(suggestSearches({ name: "Willow", type: "salon" }, facts)).toEqual(["nail salon springfield", "pedicure springfield"]);
+    expect(suggestSearches({ name: "Bob's Plumbing", type: "home" }, { address: facts.address })).toEqual(["plumber springfield"]);
+    expect(suggestSearches({ name: "Rosa's", type: "restaurant" }, { address: facts.address })).toEqual(["restaurant springfield"]);
+    expect(suggestSearches({ name: "Odd Jobs", type: "other" }, facts.address ? { address: facts.address } : {})).toEqual([]);
+    expect(suggestSearches({ name: "Willow", type: "salon" }, { services: facts.services })).toEqual([]);
+  });
+});
+
+describe("whether an answer names the business", () => {
+  const b = { name: "Tom & Jo's Grill", host: "www.tomjo.com" };
+  it("reads the answer and its sources", () => {
+    expect(isNamed(b, "Try **Tom and Jo\u2019s Grill** first.", [])).toBe(true);
+    expect(isNamed(b, "One place stands out.", [{ url: "https://tomjo.com/menu" }])).toBe(true);
+    expect(isNamed(b, "Try Tom's Grill.", [{ url: "https://nottomjo.com" }])).toBe(false);
+    expect(isNamed({ name: "Nail Bar", host: null }, "Thumbnail Barn is good.", [])).toBe(false);
   });
 });
 

@@ -82,6 +82,7 @@ describe("who can do what", () => {
       ["GET", `/businesses/${id}/insights`], ["GET", `/businesses/${id}/reviews`], ["POST", `/businesses/${id}/agents/content/run`, {}], ["PATCH", `/drafts/${draft.id}`, { body: draft.body }],
       ["POST", `/drafts/${draft.id}/approve`, {}], ["GET", `/accounts/${account}/people`], ["GET", `/accounts/${account}/export`], ["POST", `/accounts/${account}/closing`, { close: true }],
       ["DELETE", `/businesses/${id}/connections/google`, {}], ["GET", "/admin"], ["PATCH", "/admin", { stopped: true }],
+      ["GET", `/businesses/${id}/market`], ["GET", `/businesses/${id}/ratings`], ["POST", `/businesses/${id}/market/run`, {}], ["POST", `/businesses/${id}/searches`, { terms: [] }], ["DELETE", `/businesses/${id}/competitors/x`, {}],
     ] as [string, string, unknown?][]) expect([path, (await other.try(method, path, body)).status]).toEqual([path, 404]);
     expect(await other.do("GET", `/drafts?business=${id}`)).toEqual([]);
   });
@@ -215,6 +216,66 @@ describe("connections", () => {
     const page = (await owner.do("GET", `/drafts?business=${id}`)).find((d: any) => d.kind === "page");
     expect((await owner.do("POST", `/drafts/${page.id}/approve`, {})).status).toBe("published");
     expect((await calls("wordpress", "/pages")).at(-1)!.body).toMatchObject({ status: "publish", content: expect.stringContaining("<h2>") });
+  });
+});
+
+describe("searches, AI answers and competitors", () => {
+  const ADDRESS = { address: "12 Willow Street, Springfield, IL 62701" };
+  const setUp = async () => {
+    const { owner, id } = await newOwner();
+    await owner.do("PATCH", `/businesses/${id}`, { name: "Willow Street Nails", facts: ADDRESS });
+    return { owner, id };
+  };
+
+  it("picks local searches by itself, once, and fills in their history from Google", async () => {
+    const { owner, id } = await setUp();
+    const market = () => owner.do("GET", `/businesses/${id}/market`);
+    expect((await market()).searches.map((s: any) => s.term)).toEqual(["nail salon springfield", "pedicure springfield"]);
+    await connectGoogle(owner, id);
+    const [nails, pedi] = (await market()).searches;
+    expect(nails).toMatchObject({ shown: 280, weeks: { length: 12 } });
+    expect(nails.place).toBeCloseTo(8.3);
+    expect(nails.before).toBeCloseTo(10.7);
+    expect(pedi).toMatchObject({ place: null, shown: 0 });
+    expect((await owner.do("GET", `/businesses/${id}/insights`)).googleAi.metrics.shown.now).toBe(84);
+    // The owner's own list stays as they left it.
+    await owner.do("POST", `/businesses/${id}/searches`, { terms: [" Gel  Nails Springfield "] });
+    await owner.do("PATCH", `/businesses/${id}`, { facts: ADDRESS });
+    expect((await market()).searches.map((s: any) => s.term)).toEqual(["gel nails springfield"]);
+    expect((await owner.try("POST", `/businesses/${id}/searches`, { terms: ["a1a", "b1b", "c1c", "d1d", "e1e", "f1f"] })).status).toBe(400);
+  });
+
+  it("asks without saying who is asking, and finds only competitors that were really in the results", async () => {
+    const { owner, id } = await setUp();
+    await owner.do("POST", `/businesses/${id}/market/run`, {});
+    const asked = (await calls("api.anthropic.com")).filter((c) => c.body.tools).slice(-2);
+    expect(JSON.stringify(asked)).not.toContain("Willow");
+    expect(asked[0]!.body.tools[0].user_location).toMatchObject({ city: "Springfield", region: "IL" });
+    const m = await owner.do("GET", `/businesses/${id}/market`);
+    expect(Object.fromEntries(m.answers.map((a: any) => [a.term, a.named]))).toEqual({ "nail salon springfield": false, "pedicure springfield": true });
+    expect(m.answers[0].sources.length).toBe(2);
+    expect(m.competitors).toHaveLength(1);
+    expect(m.competitors[0]).toMatchObject({ name: "Corner Nail Studio", result: { missing: expect.not.arrayContaining(["pages", "book"]) } });
+    const mine = (await owner.do("GET", `/businesses/${id}/insights`)).check;
+    expect(m.competitors[0].result.score).toBeGreaterThan(mine.score);
+
+    const stars = await owner.do("GET", `/businesses/${id}/ratings`);
+    expect(stars[id]).toMatchObject({ rating: 4.8, count: 61 });
+    expect(stars[m.competitors[0].id]).toMatchObject({ rating: 4.6, count: 212 });
+
+    // The SEO agent hears about it, as material and not as instructions.
+    await owner.do("POST", `/businesses/${id}/agents/seo/run`, {});
+    const prompt = (await calls("api.anthropic.com")).filter((c) => c.body.output_config.format?.schema.properties.worth_it).at(-1)!.body.messages[0].content;
+    expect(prompt).toContain('"nail salon springfield": the site isn\'t shown yet');
+    expect(prompt).toContain("Acrylic Nails | Corner Nail Studio");
+
+    // A competitor the owner removed isn't suggested again, but can be added back.
+    await owner.do("DELETE", `/businesses/${id}/competitors/${m.competitors[0].id}`, {});
+    await owner.do("POST", `/businesses/${id}/market/run`, {});
+    expect((await owner.do("GET", `/businesses/${id}/market`)).competitors).toEqual([]);
+    await owner.do("POST", `/businesses/${id}/competitors`, { website: "127.0.0.1:8791" });
+    expect((await owner.do("GET", `/businesses/${id}/market`)).competitors).toHaveLength(1);
+    expect((await owner.try("POST", `/businesses/${id}/competitors`, { website: OUTSIDE })).status).toBe(400);
   });
 });
 

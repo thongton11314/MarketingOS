@@ -3,6 +3,7 @@ import { runAgent } from "./agents";
 import { sendCampaigns } from "./drafts";
 import { emailReady, sendEmail } from "./email";
 import type { Business, Env } from "./env";
+import { dueMarket } from "./market";
 import { DAY, dayIn, hourIn, log, setting } from "./util";
 
 /** Runs every 15 minutes. Each part does a little, so a long queue is worked through over several runs. */
@@ -13,7 +14,7 @@ export async function tick(env: Env) {
   // Without an address, the unsubscribe link wouldn't work, so no customer email leaves.
   if (origin) steps.push(["check-ins", () => checkIns(env, origin)]);
   if (origin && running) steps.push(["campaigns", () => sendCampaigns(env, origin)]);
-  if (running) steps.push(["agents", () => dueAgents(env)]);
+  if (running) steps.push(["agents", () => dueAgents(env)], ["market", () => dueMarket(env)]);
   for (const [name, step] of steps) {
     try {
       await step();

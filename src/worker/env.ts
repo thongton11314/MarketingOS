@@ -17,6 +17,8 @@ export type Env = {
   RESEND_API_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** Optional. Shows star ratings next to competitors. */
+  GOOGLE_PLACES_KEY?: string;
   META_APP_ID?: string;
   META_APP_SECRET?: string;
   META_GRAPH_VERSION: string;

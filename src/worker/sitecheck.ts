@@ -191,7 +191,10 @@ export async function checkSite(env: Env, address: string, knownType?: BusinessT
 
   const findings: Finding[] = [];
   const fine: string[] = [];
-  const check = (ok: boolean, okText: string, f: Finding) => { if (ok) fine.push(okText); else findings.push(f); };
+  let passed = 0;
+  const check = (ok: boolean, okText: string, f: Finding) => {
+    if (ok) { fine.push(okText); passed += f.weight; } else findings.push(f);
+  };
 
   const thin = first.text.length < 250;
   if (thin)
@@ -260,8 +263,12 @@ export async function checkSite(env: Env, address: string, knownType?: BusinessT
     id: "sitemap", weight: 25, title: "There's no page list for Google", why: "A sitemap helps Google find every page.", todo: "Turn on the sitemap in your website builder.",
   });
 
+  const missed = findings.reduce((n, f) => n + f.weight, 0);
+  const score = Math.round((passed / (passed + missed)) * 100);
+
   return {
-    url: home.url.href, host, name: name.slice(0, 80), type, facts, good: fine,
+    // A site hidden from Google can't be healthy, whatever else is right.
+    url: home.url.href, score: first.noindex ? Math.min(score, 20) : score, host, name: name.slice(0, 80), type, facts, good: fine,
     findings: findings.sort((a, b) => b.weight - a.weight),
     pages: read.map((r) => ({ path: r.path, status: r.status, title: r.parsed?.title ?? "", description: r.parsed?.description ?? "", h1: r.parsed?.h1 ?? "" })),
     texts: read.flatMap((r) => (r.parsed ? [{ path: r.path, text: r.parsed.text.slice(0, 12_000) }] : [])).slice(0, 8),

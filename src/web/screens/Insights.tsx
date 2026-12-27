@@ -17,7 +17,7 @@ export function Insights({ biz, sub }: Screen) {
   if (!data) return <><Title>Insights</Title><main className="wrap"><Subs tab="insights" now={now} items={SUBS} businessId={biz.id} /><Loading error={error} /></main></>;
   const { site, google, cloudflare, check } = data;
   const weak = site.pages.filter((p: any) => p.verdict === "Improve").length;
-  const title = now === "health" ? (check ? (check.findings.length ? `${many(check.findings.length, "thing")} to fix on the site` : "The site looks healthy") : "Not checked yet")
+  const title = now === "health" ? (check ? (check.findings.length ? `Website health: ${check.score} of 100` : "Website health: 100 of 100") : "Not checked yet")
     : !data.tagSeenAt ? "Counting starts with the tag"
     : now === "pages" ? (weak ? `${many(weak, "page")} need${weak === 1 ? "s" : ""} work` : "No page needs work right now")
     : `${many(site.taps, "tap")} from ${many(site.visits, "visit")}`;
@@ -25,7 +25,7 @@ export function Insights({ biz, sub }: Screen) {
   const peak = Math.max(1, ...site.byDay.map((d: any) => d.visits));
   return (
     <>
-      <Title sub={now === "health" ? "This check needs only the web address." : `Your website, for the last ${days} days.`}>{title}</Title>
+      <Title sub={now === "health" ? (!check ? "This check needs only the web address." : data.scoreBefore === null || data.scoreBefore === check.score ? `${many(check.findings.length, "thing")} to fix. Checked every week.` : `It was ${data.scoreBefore} last time. ${many(check.findings.length, "thing")} to fix.`) : `Your website, for the last ${days} days.`}>{title}</Title>
       <main className="wrap">
         <Subs tab="insights" now={now} items={SUBS} businessId={biz.id} />
         {now !== "health" && <div style={{ maxWidth: 220, marginBottom: 20 }}><Pick label="Period" hideLabel value={days} set={setDays} options={[["7", "Last 7 days"], ["28", "Last 28 days"], ["90", "Last 90 days"]]} /></div>}
@@ -59,7 +59,7 @@ export function Insights({ biz, sub }: Screen) {
           {alert}
           {biz.website && biz.role !== "staff" && <div><button className="btn" disabled={Boolean(busy)} onClick={() => run("check", async () => { try { await call(`/businesses/${biz.id}/agents/seo/run`, "POST", {}); } finally { await reload(); } })}>{busy ? "Checking. This can take a minute." : "Check it again now"}</button></div>}
           {!biz.website && <p className="card pale">Add your website under <Link to={`/app/settings/facts?business=${biz.id}`}>Settings, Facts</Link>, and we'll check it every week.</p>}
-          {check && <><Findings check={check} />{check.good.length > 0 && <section className="tight"><h3>Already good</h3><p className="muted">{check.good.join(". ")}.</p></section>}<p className="muted small">Checked {new Date(check.checked_at).toLocaleString()}, {many(check.pages.length, "page")}.</p></>}
+          {check && <><Findings check={check} />{check.good.length > 0 && <section className="tight"><h3>Already good</h3><p className="muted">{check.good.join(". ")}.</p></section>}<p className="muted small">The score is ours, not Google's: the share of our checks that passed, with the most important ones counting more.</p><p className="muted small">Checked {new Date(check.checked_at).toLocaleString()}, {many(check.pages.length, "page")}.</p></>}
         </div>}
       </main>
     </>

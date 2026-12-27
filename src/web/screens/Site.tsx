@@ -101,7 +101,7 @@ export function Report() {
   useEffect(() => { setCheck(undefined); void load(""); }, [site]);
   return (
     <>
-      <header className="top"><div className="wrap"><Bar /><p style={{ marginTop: 16 }}>Free website report</p>
+      <header className="top"><div className="wrap"><Bar /><p style={{ marginTop: 16 }}>Free website report{check && `, health ${check.score} of 100`}</p>
         <h1>{check ? (check.findings.length ? many(Math.min(3, check.findings.length), "fix", "fixes") + ` for ${check.host}` : `${check.host} looks healthy`) : site}</h1></div></header>
       <main className="wrap stack" style={{ paddingTop: 28, maxWidth: 760, gap: 28 }}>
         {problem && <><p role="alert" className="note bad">{problem}</p><Ask key={site} typed={site} /></>}

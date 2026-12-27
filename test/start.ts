@@ -14,7 +14,7 @@ export default async function start() {
   const config = {
     DEV_MODE: "1", FAKE_SERVICES: OUTSIDE, APP_URL: APP, APP_SECRET: "test-secret-test-secret-test-secret", ADMIN_EMAILS: "admin@example.com",
     EMAIL_FROM: "hello@example.com", ANTHROPIC_API_KEY: "fake", RESEND_API_KEY: "fake", GOOGLE_CLIENT_ID: "fake", GOOGLE_CLIENT_SECRET: "fake",
-    META_APP_ID: "fake", META_APP_SECRET: "fake",
+    GOOGLE_PLACES_KEY: "fake", META_APP_ID: "fake", META_APP_SECRET: "fake",
   };
   execFileSync("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local", "--persist-to", dir], { stdio: "pipe" });
   const vars = Object.entries(config).flatMap(([k, v]) => ["--var", `${k}:${v}`]);

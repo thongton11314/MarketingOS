@@ -143,14 +143,19 @@ export async function saveMetrics(env: Env, businessId: string, source: string, 
       ).bind(businessId, source, m, d, v)));
 }
 
+/** The owner's Search Console property for this website, if they have one. */
+async function searchSite(env: Env, c: Connection<Secret>, business: Business) {
+  if (!business.host) return;
+  const { siteEntry = [] } = await google<{ siteEntry?: { siteUrl: string }[] }>(env, c, api.search, "/webmasters/v3/sites");
+  const host = business.host.replace(/^www\./, "");
+  return siteEntry.map((s) => s.siteUrl).find((u) => u === `sc-domain:${host}` || u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") === host);
+}
+
 /** Searches that showed the site, from Search Console. Skipped when the site isn't in the owner's Search Console. */
 export async function syncSearches(env: Env, business: Business) {
   const c = await live<Secret>(env, business.id, "google");
-  if (!c || !business.host) return;
-  const { siteEntry = [] } = await google<{ siteEntry?: { siteUrl: string }[] }>(env, c, api.search, "/webmasters/v3/sites");
-  const host = business.host.replace(/^www\./, "");
-  const site = siteEntry.map((s) => s.siteUrl).find((u) => u === `sc-domain:${host}` || u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") === host);
-  if (!site) return;
+  const site = c && (await searchSite(env, c, business));
+  if (!c || !site) return;
   const query = (from: number, to: number) =>
     google<{ rows?: any[] }>(env, c, api.search, `/webmasters/v3/sites/${encodeURIComponent(site)}/searchAnalytics/query`, jsonBody({
       startDate: dayIn("UTC", Date.now() - from * DAY), endDate: dayIn("UTC", Date.now() - to * DAY), dimensions: ["query"], rowLimit: 50,
@@ -162,6 +167,27 @@ export async function syncSearches(env: Env, business: Business) {
     ...(now.rows ?? []).map((r) => env.DB.prepare("INSERT INTO search_terms VALUES (?,?,?,?,?,?)")
       .bind(business.id, String(r.keys[0]).slice(0, 200), r.clicks, r.impressions, r.position, old.get(r.keys[0]) ?? null)),
   ]);
+}
+
+/** Daily numbers for the searches the owner follows, and views in Google's AI answers. */
+export async function syncFollowed(env: Env, business: Business) {
+  const c = await live<Secret>(env, business.id, "google");
+  const site = c && (await searchSite(env, c, business));
+  if (!c || !site) return;
+  const path = `/webmasters/v3/sites/${encodeURIComponent(site)}/searchAnalytics/query`;
+  const range = { startDate: dayIn("UTC", Date.now() - 87 * DAY), endDate: dayIn("UTC", Date.now() - 2 * DAY), dimensions: ["date"] };
+  const { results } = await env.DB.prepare("SELECT term FROM tracked_searches WHERE business_id = ?").bind(business.id).all<{ term: string }>();
+  for (const { term } of results) {
+    // Every word has to be there, so "best nail salon springfield il" counts for "nail salon springfield".
+    const filters = term.split(" ").map((expression) => ({ dimension: "query", operator: "contains", expression }));
+    const { rows = [] } = await google<{ rows?: any[] }>(env, c, api.search, path, jsonBody({ ...range, dimensionFilterGroups: [{ groupType: "and", filters }] }));
+    for (let i = 0; i < rows.length; i += 50)
+      await env.DB.batch(rows.slice(i, i + 50).map((r) => env.DB.prepare(
+        "INSERT INTO search_days VALUES (?,?,?,?,?,?) ON CONFLICT DO UPDATE SET clicks = excluded.clicks, impressions = excluded.impressions, position = excluded.position",
+      ).bind(business.id, term, r.keys[0], r.clicks, r.impressions, r.position)));
+  }
+  const ai = await google<{ rows?: any[] }>(env, c, api.search, path, jsonBody({ ...range, type: "web", scope: "generativeAi" }));
+  await saveMetrics(env, business.id, "google_ai", (ai.rows ?? []).flatMap((r) => [["shown", r.keys[0], r.impressions ?? 0], ["clicks", r.keys[0], r.clicks ?? 0]] as [string, string, number][]));
 }
 
 export async function replyToReview(env: Env, businessId: string, reviewId: string, comment: string | null) {
