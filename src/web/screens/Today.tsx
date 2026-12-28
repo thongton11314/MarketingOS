@@ -56,7 +56,7 @@ function Next({ biz, open, changed }: { biz: Biz; open: number; changed: () => P
         {alert}
         <button className="btn" disabled={Boolean(busy) || open > 8} onClick={() => run("write", async () => { say((await call(`/businesses/${biz.id}/agents/content/run`, "POST", {})).result); await changed(); })}>{busy ? "Writing. This can take a minute." : "Write a post"}</button>
       </div>}
-      {steps.length > 0 && <div className="card"><h2>What to do next</h2><div className="list">{steps.map((x) => (
+      {biz.role !== "staff" && steps.length > 0 && <div className="card"><h2>What to do next</h2><div className="list">{steps.map((x) => (
         <div key={x.t} className="row between" style={{ flexWrap: "nowrap" }}><div><strong>{x.t}</strong><p className="muted small">{x.w}</p></div><button className="btn" style={{ flex: "none" }} onClick={() => go(x.to)}>{x.l}</button></div>
       ))}</div></div>}
       {problems.length > 0 && <div className="card stack"><h2>Something needs a look</h2>{problems.map((p) => <p key={p.agent} className="note"><strong style={{ textTransform: "capitalize" }}>{p.agent}:</strong> {p.last_error}</p>)}<Link to={`/app/settings/agents${s}`}>See the agents</Link></div>}
@@ -83,6 +83,8 @@ function History({ list, showBusiness, roleOf, changed }: { list: DraftView[]; s
             {d.canUndo && roleOf(d.businessId) !== "staff" && <button className="btn" disabled={Boolean(busy)} onClick={() => run("undo", async () => { const r = await call(`/drafts/${d.id}/undo`, "POST", {}); await changed(); say(r.left || "Taken back."); })}>Undo</button>}
           </div>
         </div>
+        {d.went && d.status === "published" && !d.error && <p className="muted small">On {d.went}.</p>}
+        {d.since && <p className="small"><strong>Since then:</strong> {many(d.since.visits, "visit")} and {many(d.since.taps, "tap")} on this page.</p>}
         {d.error && <p className="note">{d.error}</p>}
         {open === d.id && Object.entries(d.body).filter(([, v]) => v).map(([k, v]) => <p key={k} className="draft pre">{v}</p>)}
       </div>

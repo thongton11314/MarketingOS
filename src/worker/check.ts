@@ -1,6 +1,7 @@
 import type { Business } from "./env";
 
 const amounts = (s: string) => [...s.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)/g)].map((m) => Number(m[1]!.replace(/,/g, "")));
+const percents = (s: string) => [...s.matchAll(/(\d+(?:\.\d+)?)\s?(?:%|percent) off/gi)].map((m) => Number(m[1]));
 const phones = (s: string) => [...s.matchAll(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g)].map((m) => m[0].replace(/\D/g, "").slice(-10));
 const hosts = (s: string) =>
   [...s.matchAll(/https?:\/\/([^\s/<>()"']+)/gi)].map((m) => m[1]!.toLowerCase().replace(/^www\./, ""));
@@ -25,6 +26,10 @@ export function checkFacts(business: Business, facts: Record<string, string>, bo
 
   if (!facts.offers && /\b(\d+\s?% off|percent off|free gift|discount|half price|bogo)\b/i.test(text))
     problems.push("It mentions an offer, and you haven't saved any offers.");
+  else {
+    const saved = new Set(percents(facts.offers ?? ""));
+    for (const n of new Set(percents(text))) if (!saved.has(n)) problems.push(`${n}% off isn't in your saved offers.`);
+  }
 
   for (const word of (facts.avoid ?? "").split(/[,\n]/).map((w) => w.trim()).filter((w) => w.length > 2))
     if (text.toLowerCase().includes(word.toLowerCase())) problems.push(`It uses "${word}", which is on your never-say list.`);

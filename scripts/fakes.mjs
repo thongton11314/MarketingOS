@@ -164,6 +164,7 @@ function writeDraft(input) {
     services: "Gel manicure, $45\nSpa pedicure, $55\nPolish change, $18\nDiamond nails, $900",
     tone: "Friendly and calm",
   };
+  if (wants.includes("searches")) return { searches: ["dog grooming", "Pet Groomer!"] };
   if (wants.includes("competitors")) return { competitors: [{ name: "Made Up Nails", site: "madeup.example" }, { name: "Yelp", site: "yelp.com" }, { name: "Corner Nail Studio", site: "127.0.0.1" }] };
   const out = Object.fromEntries(wants.map((k) => [k, text[k] ?? ""]));
   if (note) out[wants[0]] = `${note} ${out[wants[0]]}`;

@@ -36,7 +36,7 @@ export function Customers({ biz, sub }: Screen) {
               {data.totals.due > 0 && biz.role !== "staff" && <div><button className="btn main" disabled={Boolean(busy)} onClick={() => run("mail", async () => { say((await call(`/businesses/${biz.id}/agents/campaigns/run`, "POST", {})).result); go(`/app/today?business=${biz.id}`); })}>{busy ? "Writing..." : "Draft an email"}</button></div>}{alert}</div>
             <div className="list">{data.contacts.length ? data.contacts.map((p: any) => (
               <div key={p.id} className="row between"><div><strong>{p.name}</strong><p className="muted small">{p.email}{p.last_visit_at ? `, last visit ${day(p.last_visit_at)}` : ""}</p></div>
-                <span className={`tag ${p.consent ? "blue" : ""}`} title={p.consent_source ?? ""}>{p.consent ? `Yes, ${p.consent_source.toLowerCase()}` : "No emails"}</span></div>
+                <div className="row">{(!p.last_visit_at || Date.now() - p.last_visit_at > 86_400_000) && <button className="btn plain" disabled={Boolean(busy)} aria-label={`${p.name} came in today`} onClick={() => run("visit", async () => { await call(`/businesses/${biz.id}/contacts/${p.id}/visit`, "POST", {}); await reload(); })}>Came in today</button>}<span className={`tag ${p.consent ? "blue" : ""}`} title={p.consent_source ?? ""}>{p.consent ? `Yes, ${p.consent_source.toLowerCase()}` : "No emails"}</span></div></div>
             )) : <p className="muted">No contacts yet. People who tick the offers box on your contact form are added by themselves.</p>}</div>
           </section>
           <aside className="stack"><AddContact biz={biz.id} done={reload} />

@@ -1,15 +1,15 @@
 import { Hono } from "hono";
 import { AGENT_IDS, AGENTS, type AgentId, BUSINESS_TYPES, type BusinessType, type FactKey, FACTS } from "../shared/catalog";
-import { addAgents, latestCheck, learnFacts, runAgent, saveCheck } from "./agents";
+import { addAgents, latestCheck, learnFacts, runAgent, runSoon, saveCheck } from "./agents";
 import { accountFor, type App, businessFor, checkCode, draftFor, isAdmin, sameOrigin, sendCode, signedIn, signOut } from "./auth";
 import { connectCloudflare } from "./connectors/cloudflare";
 import { chooseLocation, googleReady } from "./connectors/google";
 import { choosePage, metaReady } from "./connectors/meta";
 import { getConnection, type Provider } from "./connectors/store";
 import { connectWordpress } from "./connectors/wordpress";
-import { approveDraft, canUndo, editDraft, rewriteDraft, undoDraft } from "./drafts";
+import { approveDraft, canUndo, editDraft, goesTo, rewriteDraft, undoDraft, wentTo } from "./drafts";
 import { emailReady, sendEmail, validEmail } from "./email";
-import { type Draft, UserError } from "./env";
+import { type Draft, type Env, UserError } from "./env";
 import { publicUrl } from "./http";
 import { outsideNumbers, websiteNumbers } from "./insights";
 import { addCompetitor, type CompetitorResult, MAX_COMPETITORS, MAX_SEARCHES, ratings, runMarket, saveSearches, searchPlaces, seedSearches } from "./market";
@@ -149,13 +149,14 @@ api.patch("/businesses/:id", async (c) => {
         ? c.env.DB.prepare("INSERT INTO facts VALUES (?,?,?) ON CONFLICT DO UPDATE SET value = excluded.value").bind(b.id, k, v)
         : c.env.DB.prepare("DELETE FROM facts WHERE business_id = ? AND key = ?").bind(b.id, k)));
   }
+  if (input.name !== undefined) b.name = text(input.name, "The name", 80);
+  if (input.type !== undefined) b.type = typeOf(input.type);
   if (input.name !== undefined || input.type !== undefined)
-    await c.env.DB.prepare("UPDATE businesses SET name = ?, type = ? WHERE id = ?")
-      .bind(input.name === undefined ? b.name : text(input.name, "The name", 80), input.type === undefined ? b.type : typeOf(input.type), b.id).run();
-  await seedSearches(c.env, { ...b, name: input.name ?? b.name });
+    await c.env.DB.prepare("UPDATE businesses SET name = ?, type = ? WHERE id = ?").bind(b.name, b.type, b.id).run();
+  await seedSearches(c.env, b);
   if (input.website !== undefined) {
     const check = await checkSite(c.env, text(input.website, "The web address", 300), b.type);
-    await c.env.DB.prepare("UPDATE businesses SET website = ?, host = ? WHERE id = ?").bind(check.url, check.host, b.id).run();
+    await c.env.DB.prepare("UPDATE businesses SET website = ?, host = ?, place_id = NULL WHERE id = ?").bind(check.url, check.host, b.id).run();
     await saveCheck(c.env, b, check);
   }
   return c.json({ ok: true });
@@ -191,23 +192,33 @@ api.post("/businesses/:id/agents/:agent/run", async (c) => {
 
 // ---- Drafts
 
-const showDraft = (d: Draft & { business?: string }) => ({
+type Listed = Draft & { business: string; connected: string; tag_seen_at: number | null };
+const showDraft = (d: Listed) => ({
   id: d.id, businessId: d.business_id, business: d.business, agent: d.agent, kind: d.kind, title: d.title, reason: d.reason,
   body: parse(d.body), target: parse(d.target), checks: parse(d.checks), status: d.status, error: d.error, canUndo: canUndo(d),
-  link: (parse<any>(d.refs).link as string | undefined) ?? null, createdAt: d.created_at, decidedAt: d.decided_at, decidedBy: d.decided_by,
+  link: (parse<any>(d.refs).link as string | undefined) ?? null, goes: goesTo(d, parse(d.connected)), went: wentTo(d), createdAt: d.created_at, decidedAt: d.decided_at, decidedBy: d.decided_by,
 });
+
+/** What a new or reworded page has brought in since it went live, when the website tag is there to count it. */
+async function pageResults(env: Env, d: Listed) {
+  const link = parse<any>(d.refs).link;
+  const path = d.kind === "page_fix" ? parse<any>(d.target).path : d.kind === "page" && link ? new URL(link).pathname : null;
+  if (!path || d.status !== "published" || !d.tag_seen_at) return null;
+  return env.DB.prepare("SELECT COUNT(DISTINCT day || visitor) AS visits, COALESCE(SUM(type <> 'view'), 0) AS taps FROM events WHERE business_id = ? AND path = ? AND created_at >= ?")
+    .bind(d.business_id, path.replace(/(.)\/$/, "$1"), d.decided_at).first<{ visits: number; taps: number }>();
+}
 
 /** One list for every business this person works with, or for one of them. */
 api.get("/drafts", async (c) => {
   const only = c.req.query("business") ?? null;
   const open = c.req.query("view") !== "history";
   const { results } = await c.env.DB.prepare(
-    `SELECT d.*, b.name AS business FROM drafts d JOIN businesses b ON b.id = d.business_id JOIN members m ON m.account_id = b.account_id
+    `SELECT d.*, b.name AS business, b.tag_seen_at, (SELECT json_group_object(provider, json_extract(meta, '$.instagram')) FROM connections c WHERE c.business_id = b.id AND c.status = 'connected') AS connected FROM drafts d JOIN businesses b ON b.id = d.business_id JOIN members m ON m.account_id = b.account_id
      WHERE m.user_id = ?1 AND (?2 IS NULL OR d.business_id = ?2)
        AND d.status IN (${open ? "'waiting', 'ready', 'failed', 'publishing'" : "'published', 'sending', 'rejected', 'undone'"})
-     ORDER BY ${open ? "d.status = 'failed' DESC, d.status = 'ready' DESC, d.created_at DESC" : "d.decided_at DESC"} LIMIT 100`,
-  ).bind(c.get("user").id, only).all<Draft & { business: string }>();
-  return c.json(results.map(showDraft));
+     ORDER BY ${open ? "d.status = 'failed' DESC, d.kind = 'lead_reply' DESC, d.status = 'ready' DESC, d.created_at DESC" : "d.decided_at DESC"} LIMIT 100`,
+  ).bind(c.get("user").id, only).all<Listed>();
+  return c.json(await Promise.all(results.map(async (d) => ({ ...showDraft(d), since: open ? null : await pageResults(c.env, d) }))));
 });
 
 api.patch("/drafts/:draft", async (c) => {
@@ -227,6 +238,13 @@ api.post("/drafts/:draft/:action", async (c) => {
     await rateLimit(c.env, `rewrite:${business.id}`, 30, 3_600_000);
     await rewriteDraft(c.env, business, draft, text(b.note, "The note", 500, false));
     return c.json({ status: "waiting" });
+  }
+  if (action === "reject" && draft.status === "failed" && wentTo(draft)) {
+    // Part of it is live, so it stays in the history where it can be undone.
+    const r = await c.env.DB.prepare("UPDATE drafts SET status = 'published', error = ? WHERE id = ? AND status = 'failed'").bind(`This went out on ${wentTo(draft)} only.`, draft.id).run();
+    if (!r.meta.changes) throw new UserError("This was already handled.", 409);
+    await log(c.env, { account: business.account_id, business: business.id, actor: by, action: "Kept what went out", detail: draft.title });
+    return c.json({ status: "published" });
   }
   const [to, from] = action === "posted" ? ["published", "ready"] : ["rejected", "waiting"];
   const r = await c.env.DB.prepare(
@@ -373,6 +391,12 @@ api.post("/businesses/:id/contacts", async (c) => {
   return c.json({ ok: true });
 });
 
+api.post("/businesses/:id/contacts/:contact/visit", async (c) => {
+  const b = await businessFor(c, "staff");
+  await c.env.DB.prepare("UPDATE contacts SET last_visit_at = ? WHERE id = ? AND business_id = ?").bind(Date.now(), c.req.param("contact"), b.id).run();
+  return c.json({ ok: true });
+});
+
 // ---- Connections
 
 api.post("/businesses/:id/connections/:provider", async (c) => {
@@ -390,6 +414,7 @@ api.post("/businesses/:id/connections/:provider", async (c) => {
   await log(c.env, { account: b.account_id, business: b.id, actor: c.get("user").email, action: "Connected", detail: provider });
   // Bring the numbers in now instead of tomorrow. The connection itself is already saved.
   await runAgent(c.env, b, "reporting").catch(() => {});
+  if (provider === "google") await runSoon(c.env, b.id, "reviews");
   return c.json({ ok: true });
 });
 

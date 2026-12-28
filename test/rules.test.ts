@@ -4,8 +4,9 @@ import { checkFacts } from "../src/worker/check";
 import type { Business, Env } from "../src/worker/env";
 import { publicUrl } from "../src/worker/http";
 import { verdict } from "../src/worker/insights";
-import { isNamed, suggestSearches } from "../src/worker/market";
+import { isNamed, kindsOf } from "../src/worker/market";
 import { sourceOf } from "../src/worker/tag";
+import { townOf } from "../src/worker/town";
 
 const live = {} as Env;
 
@@ -37,17 +38,25 @@ describe("fact check", () => {
   });
   it("allows an offer once one is saved", () => {
     expect(check("Get 20% off today", { ...facts, offers: "20% off Tuesdays" })).toEqual([]);
+    expect(check("Get 30% off today", { ...facts, offers: "20% off Tuesdays" })).toEqual(["30% off isn't in your saved offers."]);
   });
 });
 
 describe("local searches", () => {
-  const facts = { services: "Gel manicure, $45\nSpa pedicure, $55", address: "12 Willow Street, Springfield, IL 62701" };
-  it("come from what the business does and where it is", () => {
-    expect(suggestSearches({ name: "Willow", type: "salon" }, facts)).toEqual(["nail salon springfield", "pedicure springfield"]);
-    expect(suggestSearches({ name: "Bob's Plumbing", type: "home" }, { address: facts.address })).toEqual(["plumber springfield"]);
-    expect(suggestSearches({ name: "Rosa's", type: "restaurant" }, { address: facts.address })).toEqual(["restaurant springfield"]);
-    expect(suggestSearches({ name: "Odd Jobs", type: "other" }, facts.address ? { address: facts.address } : {})).toEqual([]);
-    expect(suggestSearches({ name: "Willow", type: "salon" }, { services: facts.services })).toEqual([]);
+  it("come from what the business does", () => {
+    expect(kindsOf({ name: "Willow" }, { services: "Gel manicure, $45\nSpa pedicure, $55" })).toEqual(["nail salon", "pedicure"]);
+    expect(kindsOf({ name: "Bob's Plumbing" }, {})).toEqual(["plumber"]);
+    expect(kindsOf({ name: "Odd Jobs" }, {})).toEqual([]);
+  });
+  it.each([
+    ["12 Willow Street, Springfield, IL 62701", "Springfield", "IL"], ["12 Willow St, Springfield IL 62701", "Springfield", "IL"], ["12 Willow St Springfield, IL", "Springfield", "IL"],
+    ["12 Willow St. Springfield il 62701-1234", "Springfield", "IL"], ["12 Willow Street, Suite 4, Springfield, IL, 62701, USA", "Springfield", "IL"], ["12 Willow St Ste B\nSpringfield, IL 62701", "Springfield", "IL"],
+    ["12 Main St St Louis, MO 63101", "St Louis", "MO"], ["12 Court Street N Little Rock AR", "Little Rock", "AR"], ["Springfield, IL", "Springfield", "IL"], ["1 King St, Toronto, ON M5V 2T6", "Toronto", "ON"],
+  ])("finds the town in %j", (address, town, region) => {
+    expect(townOf(address)).toEqual({ town, region });
+  });
+  it.each(["", "12 Willow Street", "Springfield", "12 Willow, IL"])("doesn't guess a town from %j", (address) => {
+    expect(townOf(address)).toBeNull();
   });
 });
 
@@ -58,6 +67,7 @@ describe("whether an answer names the business", () => {
     expect(isNamed(b, "One place stands out.", [{ url: "https://tomjo.com/menu" }])).toBe(true);
     expect(isNamed(b, "Try Tom's Grill.", [{ url: "https://nottomjo.com" }])).toBe(false);
     expect(isNamed({ name: "Nail Bar", host: null }, "Thumbnail Barn is good.", [])).toBe(false);
+    expect(isNamed({ name: "The Corner Nail Bar LLC", host: null }, "Corner Nail Bar is good.", [])).toBe(true);
   });
 });
 

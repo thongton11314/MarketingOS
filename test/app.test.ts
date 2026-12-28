@@ -48,7 +48,7 @@ describe("signing in", () => {
 describe("the website check", () => {
   it("finds real problems without an account", async () => {
     const r = await new Person().do("POST", "/report", { url: OUTSIDE.replace("http://", "") }); // typed without http, on a site that has no https
-    expect(r.name).toBe("Home");
+    expect(r.name).toBe("Willow Street Nails"); // its title is only "Home"
     expect(r.type).toBe("salon");
     expect(r.facts.phone).toBe("(217) 555-0142");
     expect(r.findings.map((f: any) => f.id)).toEqual(expect.arrayContaining(["https", "broken", "titles", "details", "photos", "sitemap"]));
@@ -170,6 +170,23 @@ describe("drafts", () => {
     expect((await owner.do("POST", `/drafts/${d.id}/approve`, {})).status).toBe("published");
     expect((await calls("mybusiness.googleapis.com", "/localPosts")).filter((c) => c.body.summary === `Part ${id}`)).toHaveLength(1);
   });
+
+  it("says where a post will go, and keeps the part that went out when the rest is dropped", async () => {
+    const { owner, id } = await newOwner(false);
+    await owner.do("POST", `/businesses/${id}/agents/content/run`, {});
+    const draft = async (view = "") => (await owner.do("GET", `/drafts?business=${id}${view}`))[0];
+    expect((await draft()).goes).toContain("post it yourself");
+    await connectGoogle(owner, id);
+    expect((await draft()).goes).toBe("Goes out on Google. Facebook and Instagram aren't connected.");
+    await owner.follow(`/oauth/meta/connect/${id}`);
+    await owner.do("POST", `/businesses/${id}/connections/meta`, { choice: "501" });
+    const d = await draft();
+    expect(d.goes).toBe("Goes out on Google and Facebook. Instagram needs a photo, so tap Edit and add a link to one.");
+    await breakService("/501/feed");
+    expect((await owner.do("POST", `/drafts/${d.id}/approve`, {})).status).toBe("failed");
+    expect((await owner.do("POST", `/drafts/${d.id}/reject`, {})).status).toBe("published");
+    expect(await draft("&view=history")).toMatchObject({ went: "Google", canUndo: true, error: "This went out on Google only." });
+  });
 });
 
 describe("reviews", () => {
@@ -245,6 +262,12 @@ describe("searches, AI answers and competitors", () => {
     expect((await owner.try("POST", `/businesses/${id}/searches`, { terms: ["a1a", "b1b", "c1c", "d1d", "e1e", "f1f"] })).status).toBe(400);
   });
 
+  it("works out the searches for a kind of business it has no list for", async () => {
+    const { owner, id } = await newOwner(false);
+    await owner.do("PATCH", `/businesses/${id}`, { facts: { address: "12 Willow St Springfield IL", services: "Bath and trim, $60" } });
+    expect((await owner.do("GET", `/businesses/${id}/market`)).searches.map((s: any) => s.term).sort()).toEqual(["dog grooming springfield", "pet groomer springfield"]);
+  });
+
   it("asks without saying who is asking, and finds only competitors that were really in the results", async () => {
     const { owner, id } = await setUp();
     await owner.do("POST", `/businesses/${id}/market/run`, {});
@@ -302,6 +325,23 @@ describe("the website tag", () => {
     expect(site.sources).toEqual(expect.arrayContaining([{ source: "Google", visits: 1, taps: 1 }, { source: "Direct", visits: 1, taps: 0 }]));
     expect(site.pages.map((p: any) => p.path).sort()).toEqual(["/", "/services"]);
   });
+
+  it("shows what a new page brought in since it went live", async () => {
+    const { owner, id } = await newOwner();
+    const { tagKey } = await owner.do("GET", `/businesses/${id}`);
+    await owner.do("POST", `/businesses/${id}/connections/wordpress`, { site: OUTSIDE, user: "editor", password: "good password" });
+    await owner.do("POST", `/businesses/${id}/agents/seo/run`, {});
+    const page = (await owner.do("GET", `/drafts?business=${id}`)).find((d: any) => d.kind === "page");
+    await owner.do("POST", `/drafts/${page.id}/approve`, {});
+    const live = async () => (await owner.do("GET", `/drafts?business=${id}&view=history`)).find((d: any) => d.id === page.id);
+    const { link, since } = await live();
+    expect(since).toBeNull(); // the tag isn't there yet, so nothing is claimed
+    const path = new URL(link).pathname;
+    await hit(tagKey, "view", path);
+    await hit(tagKey, "call", path);
+    await hit(tagKey, "view", "/");
+    expect((await live()).since).toEqual({ visits: 1, taps: 1 });
+  });
 });
 
 describe("customer emails", () => {
@@ -348,9 +388,20 @@ describe("customer emails", () => {
     await runSchedule();
     const reply = await until(async () => (await owner.do("GET", `/drafts?business=${id}`)).find((d: any) => d.kind === "lead_reply"));
     expect(reply.title).toBe("Answer Mo <b>");
+    await owner.do("POST", `/businesses/${id}/agents/content/run`, {});
+    expect((await owner.do("GET", `/drafts?business=${id}`)).map((d: any) => d.kind)).toEqual(["lead_reply", "social_post"]); // people first
     const c = await owner.do("GET", `/businesses/${id}/customers`);
     expect(c.leads).toHaveLength(1);
-    expect(c.contacts).toMatchObject([{ consent: 1, consent_source: "Contact form" }]);
+    expect(c.contacts).toMatchObject([{ consent: 1, consent_source: "Contact form", last_visit_at: null }]);
+    // The owner hears about the message right away, once, and not about the one from a bot.
+    const { email } = await owner.do("GET", "/me");
+    const told = await until(async () => { const m = (await calls("api.resend.com")).filter((x) => x.body.to[0] === email); return m.length > 0 && m; });
+    expect(told.map((m) => m.body.subject)).toEqual(["Mo <b> wrote to No Site Shop"]);
+    expect(told[0]!.body.html).not.toContain("<b>");
+    await owner.do("POST", `/businesses/${id}/contacts/${c.contacts[0].id}/visit`, {});
+    expect((await owner.do("GET", `/businesses/${id}/customers`)).contacts[0].last_visit_at).toBeGreaterThan(Date.now() - 60_000);
+    const { owner: other } = await newOwner(false);
+    expect((await other.try("POST", `/businesses/${id}/contacts/${c.contacts[0].id}/visit`, {})).status).toBe(404);
   });
 });
 

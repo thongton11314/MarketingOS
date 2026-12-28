@@ -255,3 +255,27 @@ export function canUndo(d: Draft) {
   return d.status === "published" && Boolean(
     (d.kind === "review_reply" && refs.review) || (d.kind === "social_post" && (refs.google || refs.facebook)) || (d.kind === "page" && refs.page));
 }
+
+const CHANNELS: Record<string, string> = { google: "Google", facebook: "Facebook", instagram: "Instagram" };
+const list = (names: string[]) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
+
+/** Where a post really went. */
+export const wentTo = (d: Draft) => {
+  const refs = parse<Record<string, any>>(d.refs);
+  return d.kind === "social_post" ? list(Object.keys(CHANNELS).filter((k) => refs[k]).map((k) => CHANNELS[k]!)) : "";
+};
+
+/** What Approve will do, said before the owner taps it. `on` holds the working connections, and whether each has Instagram. */
+export function goesTo(d: Draft, on: Record<string, unknown>): string {
+  const target = parse<any>(d.target);
+  if (d.kind === "social_post") {
+    const photo = Boolean(parse<Body>(d.body).image_url);
+    const out = [..."google" in on ? ["Google"] : [], ..."meta" in on ? ["Facebook"] : [], ...on.meta && photo ? ["Instagram"] : []];
+    if (!out.length) return "Nothing is connected yet, so you'll copy and post it yourself.";
+    const missing = ["Google", "Facebook", "Instagram"].filter((c) => !out.includes(c) && !(c === "Instagram" && on.meta));
+    return [`Goes out on ${list(out)}.`, on.meta && !photo ? "Instagram needs a photo, so tap Edit and add a link to one." : "", missing.length ? `${list(missing)} ${missing.length === 1 ? "isn't" : "aren't"} connected.` : ""].filter(Boolean).join(" ");
+  }
+  if (d.kind === "review_reply") return target.source === "google" && "google" in on ? "Goes out on Google." : "You'll copy this one and paste it yourself.";
+  if (d.kind === "page") return "wordpress" in on ? "Goes live on your website." : "You'll copy this one into your website.";
+  return d.kind === "page_fix" ? "You'll copy this one into your website." : "";
+}

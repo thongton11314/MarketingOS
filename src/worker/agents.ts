@@ -70,7 +70,7 @@ Review: <customer_text>${r.text || "(stars only, no words)"}</customer_text>${pa
     const quiet = await quietDay(env, b);
     const post = await write(env, b, "content",
       `Write one post for this week, fitted to three places.
-- google: up to 60 words, useful to someone searching nearby. Say the town if it's known.
+- google: up to 60 words, useful to someone searching nearby. Say the town if it's known. No phone number, because Google can turn those posts away.
 - facebook: up to 60 words, talks to neighbors, may ask one easy question.
 - instagram: up to 40 words, one clear idea, then up to 5 plain hashtags.
 Choose one service, season or question customers ask. Today is ${new Date().toDateString()}. Don't put links in the text.
@@ -225,6 +225,10 @@ export async function latestCheck(env: Env, businessId: string) {
   return row && { ...parse<SiteCheck>(row.result), checked_at: row.created_at };
 }
 
+/** Asks for an agent's next run now. The schedule picks it up within 15 minutes. */
+export const runSoon = (env: Env, businessId: string, agent: AgentId) =>
+  env.DB.prepare("UPDATE agents SET next_run_at = MIN(next_run_at, ?) WHERE business_id = ? AND agent = ?").bind(Date.now(), businessId, agent).run();
+
 /** Reads the owner's own website once and fills in facts that are still empty. The owner confirms them. */
 export async function learnFacts(env: Env, b: Business, check: FullCheck) {
   const have = await factsOf(env, b.id);
@@ -239,10 +243,10 @@ services: one per line as "name, price", up to 40 lines. tone: a few words on ho
 ${text}
 </website>`,
     z.object(Object.fromEntries(keys.map((f) => [f.key, z.string().describe(f.label)]))));
-  const digits = text.replace(/,/g, "");
+  const numbers = new Set((text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => Number(n.replace(/,/g, ""))));
   await env.DB.batch([env.DB.prepare("SELECT 1"), ...Object.entries(found as Record<string, string>).flatMap(([k, v]) => {
     // A price the site doesn't show was made up, so its line is dropped.
-    const kept = v.split("\n").filter((line) => (line.match(/\$\s?[\d,.]*\d/g) ?? []).every((p) => digits.includes(p.replace(/[$\s,]/g, "")))).join("\n").trim();
+    const kept = v.split("\n").filter((line) => (line.match(/\$\s?[\d,.]*\d/g) ?? []).every((p) => numbers.has(Number(p.replace(/[$\s,]/g, ""))))).join("\n").trim();
     return kept ? [env.DB.prepare("INSERT INTO facts VALUES (?,?,?) ON CONFLICT DO NOTHING").bind(b.id, k, kept.slice(0, 4000))] : [];
   })]);
 }

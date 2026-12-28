@@ -1,6 +1,7 @@
 import type { BusinessType, FactKey, Finding, SiteCheck } from "../shared/catalog";
 import { type Env, UserError } from "./env";
 import { openPage, type Page, publicUrl } from "./http";
+import { townOf } from "./town";
 
 type Parsed = {
   title: string;
@@ -186,7 +187,9 @@ export async function checkSite(env: Env, address: string, knownType?: BusinessT
   const allText = good.map((p) => `${p.title}\n${p.text}`).join("\n");
   const type = knownType ?? guessType(allText);
   const ld = good.flatMap((p) => p.jsonLd).find((x) => BUSINESS_LD.test(String(x?.["@type"])));
-  const name = clean(String(ld?.name ?? "")) || first.siteName || first.title.split(/\s[|–—-]\s/)[0] || host;
+  const name = clean(String(ld?.name ?? "")) || first.siteName
+    // Many small sites are titled just "Home", so the main heading is a better name then.
+    || [...first.title.split(/\s[|–—-]\s/), first.h1].find((t) => t && !/^(home ?page|home|welcome|index|untitled.*)$/i.test(t.trim())) || host;
   const facts = readFacts(good);
 
   const findings: Finding[] = [];
@@ -230,7 +233,7 @@ export async function checkSite(env: Env, address: string, knownType?: BusinessT
       id: "book", weight: 76, title: "There's no clear way to book", why: "We found no booking link on the pages we read.", todo: "Add a Book button at the top of every page.",
     });
 
-  const town = facts.address?.split(",").at(-2)?.trim();
+  const town = townOf(facts.address)?.town;
   if (town)
     check(first.title.toLowerCase().includes(town.toLowerCase()), "Your town is in the page title", {
       id: "town", weight: 74, title: `Your homepage title doesn't say ${town}`, why: "The title is the first thing Google shows, and people search with the town name.", todo: `Add what you do and "${town}" to the title.`,

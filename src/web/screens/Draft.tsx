@@ -5,7 +5,7 @@ import { call, Field, useAction, useToast, when } from "../lib";
 
 export type DraftView = {
   id: string; businessId: string; business: string; agent: string; kind: string; title: string; reason: string; body: Record<string, string>; target: any;
-  checks: string[]; status: string; error: string | null; canUndo: boolean; link: string | null; createdAt: number; decidedAt: number | null; decidedBy: string | null;
+  checks: string[]; status: string; error: string | null; goes: string; went: string; since: { visits: number; taps: number } | null; canUndo: boolean; link: string | null; createdAt: number; decidedAt: number | null; decidedBy: string | null;
 };
 
 const GOES: Record<string, string> = {
@@ -78,6 +78,7 @@ export function DraftCard({ d, showBusiness, changed, may }: { d: DraftView; sho
         ))
       )}
       {!d.checks.length && d.status === "waiting" && !mode && <p className="muted small">Prices, phone numbers, links and offers match your facts.</p>}
+      {d.goes && d.status === "waiting" && !mode && <p className="muted small">{d.goes}</p>}
       {alert}
 
       {may && mode === "" && d.status !== "publishing" && (
@@ -93,7 +94,7 @@ export function DraftCard({ d, showBusiness, changed, may }: { d: DraftView; sho
       {(mode === "reject" || mode === "rewrite") && (
         <form className="stack" onSubmit={(e) => {
           e.preventDefault();
-          void (mode === "reject" ? act("reject", { reason: note }, () => "Rejected. The agent will use your reason next time.") : act("rewrite", { note }, () => "Here's the new version."));
+          void (mode === "reject" ? act("reject", { reason: note }, (r) => (r.status === "published" ? "Kept what went out. You can undo it in History." : note ? "Rejected. The agent will use your reason next time." : "Rejected.")) : act("rewrite", { note }, () => "Here's the new version."));
         }}>
           <Field label={mode === "reject" ? "What was wrong?" : "What should change?"} hint={mode === "reject" ? "Optional. The agent uses this next time." : "Such as: shorter, mention parking"} value={note} set={setNote} max={mode === "reject" ? 300 : 500} />
           <div className="row"><button className="btn main" disabled={disabled}>{busy === "rewrite" ? "Writing..." : mode === "reject" ? "Reject it" : "Write it again"}</button><button type="button" className="btn" disabled={disabled} onClick={() => setMode("")}>Cancel</button></div>

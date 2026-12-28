@@ -1,7 +1,8 @@
 import { Hono } from "hono";
+import { runSoon } from "./agents";
 import type { App } from "./auth";
-import { validEmail } from "./email";
-import { UserError } from "./env";
+import { emailReady, sendEmail, validEmail } from "./email";
+import { type Env, UserError } from "./env";
 import { escapeHtml as h, id, randomToken, rateLimit } from "./util";
 
 // The two pages a business's own customers see. Plain HTML, so they work on any phone.
@@ -42,6 +43,20 @@ customer.post("/u/:token", async (c) => {
 const businessOf = (c: any) =>
   c.env.DB.prepare("SELECT b.id, b.name FROM businesses b JOIN accounts a ON a.id = b.account_id WHERE tag_key = ? AND a.closes_at IS NULL").bind(c.req.param("key")).first();
 
+/** A quick answer wins the customer, so the team hears about a message right away. */
+async function tellTeam(env: Env, b: { id: string; name: string }, from: string, message: string, origin: string) {
+  if (!emailReady(env)) return;
+  await rateLimit(env, `message-mail:${b.id}`, 20, 86_400_000);
+  const { results } = await env.DB.prepare(
+    "SELECT u.email FROM users u JOIN members m ON m.user_id = u.id JOIN businesses b ON b.account_id = m.account_id WHERE b.id = ? AND u.checkin = 1 LIMIT 10",
+  ).bind(b.id).all<{ email: string }>();
+  for (const { email } of results)
+    await sendEmail(env, {
+      to: email, subject: `${from} wrote to ${b.name}`,
+      text: `${from} wrote:\n\n${message}\n\nA reply is being drafted. Read it and send it here: ${env.APP_URL?.replace(/\/$/, "") ?? origin}/app/customers?business=${b.id}\n\nYou can turn these emails off under Settings, Account.`,
+    }).catch((e) => console.error("new message", e));
+}
+
 const form = (name: string, problem = "", v: Record<string, string> = {}) => page(`Contact ${name}`, `
 <h1>Message ${h(name)}</h1>${problem ? `<p role="alert"><strong>${h(problem)}</strong></p>` : ""}
 <form method="post">
@@ -81,6 +96,8 @@ customer.post("/f/:key", async (c) => {
         ).bind(id(), b.id, name, email, now, randomToken(24), now),
         c.env.DB.prepare("INSERT INTO consent_log VALUES (?,?,?,1,'Contact form',?)").bind(id(), b.id, email, now),
       ]);
+    await runSoon(c.env, b.id, "leads");
+    c.executionCtx.waitUntil(tellTeam(c.env, b, name, v.message.slice(0, 2000), new URL(c.req.url).origin).catch((e) => console.error("new message", e)));
     return thanks;
   } catch (e) {
     if (e instanceof UserError) return c.html(form(b.name, e.message, v), e.status);

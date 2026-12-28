@@ -3,17 +3,11 @@ import { askWeb, write } from "./ai";
 import { type Business, type Env, UserError } from "./env";
 import { callJson, publicUrl, service, ServiceError } from "./http";
 import { checkSite } from "./sitecheck";
+import { townOf } from "./town";
 import { DAY, dayIn, factsOf, id, log, parse } from "./util";
 
 export const MAX_SEARCHES = 5;
 export const MAX_COMPETITORS = 3;
-
-/** "12 Willow Street, Springfield, IL 62701" gives Springfield and IL. */
-export function townOf(address = "") {
-  const parts = address.split(",").map((p) => p.trim()).filter(Boolean);
-  if (parts.length < 3) return null;
-  return { town: parts.at(-2)!, region: /^[A-Za-z]{2}\b/.exec(parts.at(-1)!)?.[0].toUpperCase() };
-}
 
 const KINDS: [RegExp, string][] = [
   [/\b(nails?|manicures?)\b/i, "nail salon"], [/\bpedicures?\b/i, "pedicure"], [/\bhair(cuts?)?\b/i, "hair salon"], [/\bbarber/i, "barber shop"], [/\blash(es)?\b/i, "lash extensions"],
@@ -23,22 +17,32 @@ const KINDS: [RegExp, string][] = [
 ];
 const GENERAL: Partial<Record<Business["type"], string>> = { restaurant: "restaurant", salon: "salon" };
 
-/** What people nearby would type, worked out from the saved facts. */
-export function suggestSearches(b: Pick<Business, "name" | "type">, facts: Record<string, string>): string[] {
-  const place = townOf(facts.address);
-  if (!place) return [];
-  const about = `${b.name}\n${facts.services ?? ""}\n${facts.about ?? ""}`;
-  const found = KINDS.filter(([re]) => re.test(about)).map(([, kind]) => kind);
-  if (!found.length && GENERAL[b.type]) found.push(GENERAL[b.type]!);
-  return found.slice(0, 3).map((kind) => `${kind} ${place.town}`.toLowerCase());
+/** Kinds of business we recognise from the saved facts, in the words people search with. */
+export const kindsOf = (b: Pick<Business, "name">, facts: Record<string, string>) =>
+  KINDS.filter(([re]) => re.test(`${b.name}\n${facts.services ?? ""}\n${facts.about ?? ""}`)).map(([, kind]) => kind);
+
+async function askKinds(env: Env, b: Business) {
+  const { searches } = await write(env, b, "market",
+    `What would someone nearby type into Google to find a business like this one? Give up to three searches, most common first. Two to four plain words each, naming a kind of business or a service it really offers. No town, no brand names, no "near me".
+If <business> doesn't say enough to know, give none.`,
+    z.object({ searches: z.array(z.string()) }));
+  return searches.map((s) => s.replace(/[^\p{L}\p{N}&' -]/gu, "").trim()).filter((s) => s.length > 2 && s.length < 40);
 }
 
 /** Picks the first searches once, so the owner doesn't have to. After that the list is theirs. */
 export async function seedSearches(env: Env, b: Business) {
-  const terms = suggestSearches(b, await factsOf(env, b.id));
-  if (!terms.length) return;
-  const mine = await env.DB.prepare("UPDATE businesses SET searches_set = 1 WHERE id = ? AND searches_set = 0").bind(b.id).run();
-  if (mine.meta.changes) await env.DB.batch(terms.map((t) => env.DB.prepare("INSERT INTO tracked_searches VALUES (?,?,?) ON CONFLICT DO NOTHING").bind(b.id, t, Date.now())));
+  const facts = await factsOf(env, b.id);
+  const place = townOf(facts.address);
+  if (!place) return;
+  const mark = (to: number) => env.DB.prepare("UPDATE businesses SET searches_set = ?1 WHERE id = ?2 AND searches_set <> ?1").bind(to, b.id).run();
+  if (!(await mark(1)).meta.changes) return;
+  let kinds = kindsOf(b, facts);
+  if (!kinds.length && (facts.services || facts.about))
+    kinds = await askKinds(env, b).catch((e) => { if (!(e instanceof UserError)) console.error("searches", e); return []; });
+  if (!kinds.length && GENERAL[b.type]) kinds = [GENERAL[b.type]!];
+  if (!kinds.length) return void (await mark(0)); // tried again the next time the facts are saved
+  const terms = kinds.slice(0, 3).map((kind) => `${kind} ${place.town}`.toLowerCase().slice(0, 80));
+  await env.DB.batch(terms.map((t) => env.DB.prepare("INSERT INTO tracked_searches VALUES (?,?,?) ON CONFLICT DO NOTHING").bind(b.id, t, Date.now())));
 }
 
 export const trackedSearches = async (env: Env, businessId: string) =>
@@ -82,7 +86,9 @@ const hostOf = (url: string) => { try { return new URL(url).hostname.toLowerCase
 /** Read from the answer itself, never by asking the AI whether it named the business. */
 export function isNamed(b: Pick<Business, "name" | "host">, answer: string, sources: { url: string }[]) {
   const host = b.host?.replace(/^www\./, "");
-  return ` ${plain(answer)} `.includes(` ${plain(b.name)} `) || Boolean(host && sources.some((s) => hostOf(s.url) === host));
+  // "The Nail Bar LLC" is usually written "Nail Bar".
+  const name = plain(b.name).replace(/^the (?=\S+ \S)/, "").replace(/ (llc|inc|co|ltd|corp)$/, "");
+  return ` ${plain(answer)} `.includes(` ${name} `) || Boolean(host && sources.some((s) => hostOf(s.url) === host));
 }
 
 // Lists and maps of businesses, not competitors.
