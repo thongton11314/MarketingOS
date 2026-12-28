@@ -5,6 +5,7 @@ APP_URL=http://localhost:8787
 APP_SECRET=local-only-secret-local-only-secret
 ADMIN_EMAILS=admin@example.com
 EMAIL_FROM=hello@example.com
+# PRIVATE_PASSCODE=at-least-16-characters
 ANTHROPIC_API_KEY=fake
 RESEND_API_KEY=fake
 GOOGLE_CLIENT_ID=fake

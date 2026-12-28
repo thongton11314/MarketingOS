@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { AGENT_IDS, AGENTS, type AgentId, BUSINESS_TYPES, type BusinessType, type FactKey, FACTS } from "../shared/catalog";
 import { addAgents, latestCheck, learnFacts, runAgent, runSoon, saveCheck } from "./agents";
-import { accountFor, type App, businessFor, checkCode, draftFor, isAdmin, sameOrigin, sendCode, signedIn, signOut } from "./auth";
+import { accountFor, type App, businessFor, checkCode, currentUser, draftFor, isAdmin, isPrivate, sameOrigin, sendCode, signedIn, signOut } from "./auth";
 import { connectCloudflare } from "./connectors/cloudflare";
 import { chooseLocation, googleReady } from "./connectors/google";
 import { choosePage, metaReady } from "./connectors/meta";
@@ -40,10 +40,11 @@ const pick = <T extends string>(v: unknown, from: readonly T[], what: string): T
 
 api.get("/config", (c) => c.json({
   google: googleReady(c.env), meta: metaReady(c.env), email: emailReady(c.env) || c.env.DEV_MODE === "1",
-  writing: Boolean(c.env.ANTHROPIC_API_KEY), local: c.env.DEV_MODE === "1",
+  writing: Boolean(c.env.ANTHROPIC_API_KEY), local: c.env.DEV_MODE === "1", private: isPrivate(c.env),
 }));
 
 api.post("/report", async (c) => {
+  if (isPrivate(c.env) && !(await currentUser(c))) throw new UserError("This is a private test. Log in first.", 401);
   const b = await body(c);
   await rateLimit(c.env, `report:${c.req.header("cf-connecting-ip") ?? "local"}`, 10, 3_600_000);
   const { texts: _, ...check } = await checkSite(c.env, text(b.url, "The web address", 300), b.type ? typeOf(b.type) : undefined);

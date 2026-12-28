@@ -16,9 +16,22 @@ const ip = (c: C) => c.req.header("cf-connecting-ip") ?? "local";
 export const isAdmin = (env: Env, email: string) =>
   (env.ADMIN_EMAILS ?? "").toLowerCase().split(",").map((e) => e.trim()).filter(Boolean).includes(email);
 
+export const isPrivate = (env: Env) => env.PRIVATE_PASSCODE !== undefined;
+
+async function checkPasscode(c: C, input: unknown) {
+  const env = c.env;
+  if (env.PRIVATE_PASSCODE!.trim().length < 16) throw new UserError("The passcode for this private test is too short. It needs 16 characters or more.", 503);
+  await rateLimit(env, `passcode:${ip(c)}`, 10, 3_600_000);
+  await rateLimit(env, "passcode", 100, 3_600_000);
+  // Comparing fingerprints takes the same time whichever letter is wrong.
+  const [typed, real] = await Promise.all([hmac(env, `passcode:${String(input ?? "").trim()}`), hmac(env, `passcode:${env.PRIVATE_PASSCODE!.trim()}`)]);
+  return typed === real;
+}
+
 export async function sendCode(c: C, input: unknown) {
   const email = validEmail(input);
   const env = c.env;
+  if (isPrivate(env)) return { email };
   if (env.DEV_MODE !== "1" && !emailReady(env)) throw new UserError("Email isn't set up yet, so we can't send a code.", 503);
   await rateLimit(env, `code:${email}`, 5, 3_600_000);
   await rateLimit(env, `code-ip:${ip(c)}`, 20, 3_600_000);
@@ -37,6 +50,11 @@ export async function sendCode(c: C, input: unknown) {
 export async function checkCode(c: C, emailInput: unknown, codeInput: unknown) {
   const env = c.env;
   const email = validEmail(emailInput);
+  if (isPrivate(env)) {
+    // The same answer for a wrong passcode and an unknown person.
+    if (!(await checkPasscode(c, codeInput)) || !(await mayEnter(env, email))) throw new UserError("That email and passcode don't match.");
+    return signIn(c, email);
+  }
   const code = String(codeInput ?? "").replace(/\D/g, "");
   await rateLimit(env, `try-ip:${ip(c)}`, 60, 3_600_000);
   const wrong = new UserError("That code isn't right, or it ran out. Check it, or send a new one.");
@@ -52,10 +70,15 @@ export async function checkCode(c: C, emailInput: unknown, codeInput: unknown) {
   await signIn(c, email);
 }
 
+const mayEnter = async (env: Env, email: string) =>
+  !isPrivate(env) || isAdmin(env, email) || Boolean(await env.DB.prepare(
+    "SELECT 1 FROM invites WHERE email = ?1 AND expires_at > ?2 UNION SELECT 1 FROM members m JOIN users u ON u.id = m.user_id WHERE u.email = ?1 LIMIT 1").bind(email, Date.now()).first());
+
 /** Call only once the email address is proven. */
 export async function signIn(c: C, email: string, name?: string) {
   const env = c.env;
   const now = Date.now();
+  if (!(await mayEnter(env, email))) throw new UserError("This is a private test. Ask its owner to invite you.", 403);
   await env.DB.prepare("INSERT INTO users (id, email, name, created_at) VALUES (?,?,?,?) ON CONFLICT (email) DO UPDATE SET name = COALESCE(users.name, excluded.name)")
     .bind(id(), email, name?.slice(0, 100) ?? null, now).run();
   const user = (await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first<{ id: string }>())!;

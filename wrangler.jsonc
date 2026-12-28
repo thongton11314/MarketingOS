@@ -12,8 +12,10 @@
     // Everything else is a screen of the web app.
     "run_worker_first": ["/api/*", "/oauth/*", "/t.js", "/e", "/f/*", "/u/*"]
   },
-  // Add "database_id" after creating the database. See README, "Put it online".
-  "d1_databases": [{ "binding": "DB", "database_name": "marketingos", "migrations_dir": "migrations" }],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Use your own "database_id" in another Cloudflare account. See README, "Put it online".
+  "d1_databases": [{ "binding": "DB", "database_name": "marketingos", "database_id": "6cfdf3e3-b924-41bf-8ac7-3d7ef35162c3", "migrations_dir": "migrations" }],
   // Cloudflare Email Service. Unused when RESEND_API_KEY is set.
   "send_email": [{ "name": "EMAIL" }],
   "triggers": { "crons": ["*/15 * * * *"] },

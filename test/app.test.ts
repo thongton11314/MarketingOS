@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { breakService, calls, fixServices, newOwner, Person, runSchedule, until } from "./client";
-import { APP, OUTSIDE } from "./start";
+import { APP, OUTSIDE, PASSCODE, PRIVATE } from "./start";
 
 afterEach(fixServices);
 const WEEKS_AGO = new Date(Date.now() - 40 * 86_400_000).toISOString().slice(0, 10);
@@ -435,5 +435,42 @@ describe("spending and closing", () => {
     expect((await owner.try("POST", `/businesses/${id}/agents/content/run`, {})).status).toBe(409);
     await owner.do("POST", `/accounts/${account}/closing`, { close: false });
     expect((await owner.try("POST", `/businesses/${id}/agents/content/run`, {})).status).toBe(200);
+  });
+});
+
+describe("a private test version", () => {
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${PRIVATE}/api${path}`, { method: "POST", body: JSON.stringify(body), headers: { origin: PRIVATE, "content-type": "application/json", ...headers } });
+  const enter = (email: string, code: string) => post("/auth/verify", { email, code });
+
+  it("lets in only invited people with the passcode", async () => {
+    expect(await (await fetch(`${PRIVATE}/api/config`)).json()).toMatchObject({ private: true });
+    expect(await (await post("/auth/code", { email: "admin@example.com" })).json()).toEqual({ email: "admin@example.com" }); // no code is sent or shown, even in local mode
+    expect((await post("/report", { url: "example.com" })).status).toBe(401);
+    const refused = await Promise.all([enter("admin@example.com", "wrong"), enter("admin@example.com", ""), enter("stranger@example.com", PASSCODE)]);
+    expect(await Promise.all(refused.map(async (r) => [r.status, ((await r.json()) as any).error, r.headers.get("set-cookie")]))).toEqual(refused.map(() => [400, "That email and passcode don't match.", null]));
+
+    const ok = await enter("admin@example.com", PASSCODE);
+    expect(ok.status).toBe(200);
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0]!;
+    expect((await post("/businesses", { name: "Test Shop", type: "shop" }, { cookie })).status).toBe(200);
+    const { accounts } = (await (await fetch(`${PRIVATE}/api/me`, { headers: { cookie } })).json()) as any;
+    expect((await post(`/accounts/${accounts[0].id}/invites`, { email: "helper@example.com", role: "staff" }, { cookie })).status).toBe(200);
+    expect((await enter("helper@example.com", PASSCODE)).status).toBe(200);
+  });
+
+  it("refuses a Google sign-in from someone who wasn't invited", async () => {
+    const start = await fetch(`${PRIVATE}/oauth/google/login`, { redirect: "manual" });
+    const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
+    const back = (await fetch(start.headers.get("location")!, { redirect: "manual" })).headers.get("location")!;
+    const end = await fetch(back, { redirect: "manual", headers: { cookie } });
+    expect(end.headers.get("location")).toContain("private");
+    expect(end.headers.get("set-cookie")).not.toContain("mos_session");
+  });
+
+  it("stops guessing after ten tries", async () => {
+    const tries = [];
+    for (let i = 0; i < 12; i++) tries.push((await enter("admin@example.com", `guess ${i}`)).status);
+    expect(tries.at(-1)).toBe(429);
   });
 });

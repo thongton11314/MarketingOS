@@ -25,7 +25,7 @@ npm test
 It runs as one Cloudflare Worker with a D1 database.
 
 1. Sign in and create the database: `npx wrangler login`, then `npx wrangler d1 create marketingos`.
-2. Add the `database_id` it prints to the `d1_databases` entry in `wrangler.jsonc`.
+2. Put the `database_id` it prints in the `d1_databases` entry in `wrangler.jsonc`.
 3. Run `npm run deploy`. It builds the app, updates the database and publishes.
 4. Add each setting below with `npx wrangler secret put NAME`.
 
@@ -34,12 +34,15 @@ It runs as one Cloudflare Worker with a D1 database.
 | `APP_SECRET` | Everything | A random value: `openssl rand -base64 48`. Keep it. Changing it breaks saved connections. |
 | `APP_URL` | Customer emails, the morning email | The address people visit, such as `https://app.example.com` |
 | `ADMIN_EMAILS` | The admin screen | Your email. Separate several with commas. |
+| `PRIVATE_PASSCODE` | A private test version (optional) | 16 characters or more, made up by you. While it is set, people sign in with it instead of an emailed code, and only `ADMIN_EMAILS` and people you invited get in. |
 | `ANTHROPIC_API_KEY` | Writing drafts | [Claude Console](https://platform.claude.com) |
 | `EMAIL_FROM` | Sign-in codes and all email | An address on a domain you have set up for sending |
 | `RESEND_API_KEY` | Email through Resend | Leave it out to use Cloudflare Email Service, which needs the Workers Paid plan to email people outside your account |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in, reviews, posts, numbers | Google Cloud Console. Redirect address: `APP_URL/oauth/google/callback` |
 | `GOOGLE_PLACES_KEY` | Star ratings next to competitors (optional) | Google Cloud Console, Places API (New). Google bills this after a free monthly amount. |
 | `META_APP_ID`, `META_APP_SECRET` | Facebook and Instagram | Meta for Developers. Redirect address: `APP_URL/oauth/meta/callback` |
+
+To have Cloudflare build it from GitHub instead, connect the repository under the Worker's Settings, Builds, with `npm run build` and `npx wrangler deploy`. That build doesn't change the database, so apply new files in `migrations` first with `npx wrangler d1 migrations apply DB --remote`.
 
 Never set `DEV_MODE` or `FAKE_SERVICES` online. `DEV_MODE` shows sign-in codes to anyone.
 

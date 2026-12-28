@@ -11,6 +11,11 @@ export type Env = {
   APP_SECRET?: string;
   /** Comma separated. These people see the admin screen. */
   ADMIN_EMAILS?: string;
+  /**
+   * Keeps a test version private. People sign in with this passcode instead of an emailed code, and only
+   * people in ADMIN_EMAILS, or already on a team, get in. 16 characters or more.
+   */
+  PRIVATE_PASSCODE?: string;
   ANTHROPIC_API_KEY?: string;
   ANTHROPIC_MODEL: string;
   EMAIL_FROM?: string;

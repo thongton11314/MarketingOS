@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { api } from "./api";
-import type { App } from "./auth";
+import { type App, isPrivate } from "./auth";
 import { tick } from "./cron";
 import { customer } from "./customer";
 import { type Env, UserError } from "./env";
@@ -14,6 +14,7 @@ app.use("*", async (c, next) => {
   await next();
   c.header("x-content-type-options", "nosniff");
   c.header("referrer-policy", "strict-origin-when-cross-origin");
+  if (isPrivate(c.env)) c.header("x-robots-tag", "noindex");
   if (c.req.path !== "/t.js" && c.req.path !== "/e") {
     c.header("x-frame-options", "DENY");
     c.header("cache-control", "no-store");

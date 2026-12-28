@@ -131,6 +131,17 @@ export function Login() {
   const send = () => run("send", async () => setSent(await call("/auth/code", "POST", { email })));
   if (!config.data) return <div className="narrow"><Loading error={config.error} /></div>;
   const { google, email: canEmail } = config.data;
+  if (config.data.private) return (
+    <form className="narrow stack" onSubmit={submit(() => run("check", async () => { await call("/auth/verify", "POST", { email, code }); go("/app"); }))}>
+      <Logo />
+      <div className="tight"><h1>Private test</h1><p className="muted">Only people who were invited can log in.</p></div>
+      {said && <p role="alert" className="note bad">{said}</p>}
+      <Field label="Email" type="email" autoComplete="username" value={email} set={setEmail} required max={200} />
+      <Field label="Passcode" type="password" autoComplete="current-password" value={code} set={setCode} required max={200} />
+      {alert}
+      <button className="btn main big" disabled={Boolean(busy)}>{busy ? "Checking..." : "Log in"}</button>
+    </form>
+  );
   return (
     <div className="narrow stack">
       <Logo />
